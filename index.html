@@ -167,7 +167,8 @@ $('tabs').addEventListener('click', e => { const b = e.target.closest('button[da
 function go(tab){
   S.tab = tab;
   if (tab === 'add') S.add = { type:'Expense', account:'Dollar account', category:null, amount:'', date:todayISO(), desc:'' };
-  if (tab === 'transfer') S.xfer = { usd:'', rate: S.data ? n2(S.data.trm) : '', date: todayISO() };
+  // "last" remembers which of rate / pesos was typed last, so the other one is worked out from it.
+  if (tab === 'transfer') S.xfer = { usd:'', rate: S.data ? n2(S.data.trm) : '', cop:'', last:'rate', date: todayISO() };
   if (tab === 'history' && !S.hist.month) S.hist.month = monthKey(new Date());
   render();
 }
@@ -391,12 +392,14 @@ function renderTransfer(){
     <span style="color:var(--muted)">${icon('arrow',20,2)}</span>
     <span style="flex:1;font-size:14px;text-align:right">Peso account</span><span class="ic" style="width:auto;padding:0 10px;height:34px;background:var(--wine-bd);font-size:13px">COP</span></div>
   <div class="card" style="display:flex;flex-direction:column;gap:14px">
-    <div><label class="lbl" for="xu">You send</label><div class="field"><span class="pre">$</span><input id="xu" inputmode="decimal" placeholder="0.00" value="${esc(X.usd)}"></div></div>
+    <div><label class="lbl" for="xu">Dollars that left your account</label><div class="field"><span class="pre">$</span><input id="xu" inputmode="decimal" placeholder="0.00" value="${esc(X.usd)}"></div></div>
     <div><label class="lbl" for="xr">Rate your app used</label>
       <div class="field" style="border-color:var(--green)"><input id="xr" inputmode="decimal" value="${esc(X.rate)}"><span class="green">${icon('pen',18,2)}</span></div>
       <div class="row" style="margin-top:6px"><p class="lbl small">Official TRM today: ${d.trm?n2(d.trm):'not available'}</p>
         <button id="useTrm" style="min-height:32px;padding:0 10px;border-radius:99px;border:1px solid var(--line);background:transparent;color:var(--green-t);font-size:12px">Use TRM</button></div></div>
-    <div style="border-top:1px solid var(--line);padding-top:14px"><p class="lbl">You receive</p><div class="num" id="xrec" style="font-size:28px;margin-top:4px"></div></div>
+    <div style="border-top:1px solid var(--line);padding-top:14px"><label class="lbl" for="xc">Pesos you actually received</label>
+      <div class="field" style="border-color:var(--green)"><span class="pre">COP</span><input id="xc" inputmode="decimal" placeholder="0" value="${esc(X.cop)}"><span class="green">${icon('pen',18,2)}</span></div>
+      <p class="lbl small" style="margin-top:6px">Type the exact amount that arrived. The rate updates to match it.</p></div>
   </div>
   <div class="card" style="padding:16px 20px">
     <div class="row" style="min-height:36px;font-size:14px"><span class="lbl" style="font-size:14px">At the official TRM you'd get</span><span id="xat"></span></div>
@@ -406,24 +409,34 @@ function renderTransfer(){
   <div class="card" style="padding:4px 18px"><label class="row" style="height:52px"><span class="lbl" style="font-size:14px">Date</span>
     <input type="date" id="xd" value="${esc(X.date)}" style="background:transparent;border:none;color:var(--text);text-align:right;outline:none"></label></div>
   <button class="btn" id="xsave">Save transfer</button></div>`);
+  // Keeps rate and pesos in step: whichever was typed last wins, the other is worked out from it.
+  const sync = () => {
+    const u = parseNum(X.usd);
+    if (X.last === 'cop') { const c = parseNum(X.cop); X.rate = u > 0 && c > 0 ? n2(c / u) : X.rate; $('xr').value = X.rate; }
+    else { const r = parseNum(X.rate); X.cop = u > 0 && r > 0 ? n0(u * r) : ''; $('xc').value = X.cop; }
+  };
   const calc = () => {
-    const u = parseNum(X.usd), r = parseNum(X.rate), t = d.trm || 0;
-    const rec = u*r, at = u*t, cost = at - rec, p = at ? cost/at*100 : 0;
-    $('xrec').textContent = cop(rec); $('xat').textContent = cop(at);
+    const u = parseNum(X.usd), t = d.trm || 0;
+    const rec = parseNum(X.cop), at = u*t, cost = at - rec, p = at ? cost/at*100 : 0;
+    $('xat').textContent = cop(at);
     $('xcost').textContent = cop(cost); $('xcostu').textContent = '≈ ' + usd(t ? cost/t : 0);
     $('xpct').textContent = !u ? 'Enter an amount' : Math.abs(p) < 0.05 ? 'Same as the official TRM' : Math.abs(p).toFixed(1) + '% ' + (p>0?'below':'above') + ' the official TRM';
   };
-  calc();
-  $('xu').oninput = e => { X.usd = e.target.value; calc(); };
-  $('xr').oninput = e => { X.rate = e.target.value; calc(); };
+  sync(); calc();
+  $('xu').oninput = e => { X.usd = e.target.value; sync(); calc(); };
+  $('xr').oninput = e => { X.rate = e.target.value; X.last = 'rate'; sync(); calc(); };
+  $('xc').oninput = e => { X.cop = e.target.value; X.last = 'cop'; sync(); calc(); };
   $('xd').onchange = e => X.date = e.target.value;
-  $('useTrm').onclick = () => { X.rate = n2(d.trm); $('xr').value = X.rate; calc(); };
+  $('useTrm').onclick = () => { X.rate = n2(d.trm); X.last = 'rate'; $('xr').value = X.rate; sync(); calc(); };
   $('xsave').onclick = async () => {
-    const u = parseNum(X.usd), r = parseNum(X.rate);
-    if (u <= 0) return toast('Enter how many dollars you sent.', true);
-    if (r <= 0) return toast('Enter the rate your app used.', true);
+    const u = parseNum(X.usd), c = parseNum(X.cop);
+    if (u <= 0) return toast('Enter how many dollars left your account.', true);
+    if (c <= 0) return toast('Enter the pesos you received.', true);
+    // Save the exact rate (pesos ÷ dollars, not rounded) so the sheet's
+    // "COP received" (USD sent × rate) comes out to exactly what arrived.
+    const exactRate = c / u;
     $('xsave').disabled = true;
-    try { await api('addTransfer', { usd:u, rate:r, date:X.date }); toast('Transfer saved'); S.hist.items = null; await refresh(true); go('home'); }
+    try { await api('addTransfer', { usd:u, rate:exactRate, date:X.date }); toast('Transfer saved'); S.hist.items = null; await refresh(true); go('home'); }
     catch(e){ toast(e.message, true); $('xsave').disabled = false; }
   };
 }
